@@ -259,7 +259,14 @@ hq_get(struct wrapper_device *device)
          const char *t = getenv("WRAPPER_BCN_HQ_THREADS");
          const char *mb = getenv("WRAPPER_BCN_HQ_MB");
          const char *q = getenv("WRAPPER_BCN_HQ_QUALITY");
-         hq->threads = t && atoi(t) > 0 ? atoi(t) : 2;
+         /* Keep background ASTC work from competing with the game on Android.
+          * The GPU BCn path remains unchanged; callers can raise this explicitly. */
+#ifdef __ANDROID__
+         const unsigned default_threads = 1;
+#else
+         const unsigned default_threads = 2;
+#endif
+         hq->threads = t && atoi(t) > 0 ? atoi(t) : default_threads;
          hq->quality = q ? (float)atof(q) : 60.0f;
          const char *r = getenv("WRAPPER_BCN_HQ_MTEXPS");
          hq->mtexps = r && atof(r) > 0.0 ? atof(r) : 4.0;
