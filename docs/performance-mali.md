@@ -17,11 +17,13 @@ that loads `libvulkan_wrapper.so`; merely shipping the file does not activate it
 |---|---:|---|
 | `WRAPPER_BCN_FORCE_CPU` | `0` | Keeps the GPU BCn path enabled. This is already the wrapper default; forcing CPU is not recommended for this profile. |
 | `WRAPPER_BCN_HQ` | `1` | Keeps the asynchronous high-quality ASTC background stage enabled; this is its default. |
-| `WRAPPER_BCN_HQ_THREADS` | `1` | Reduces the background ASTC encoder worker count from its default of 2, intended to reduce CPU contention while a game is active. |
+| `WRAPPER_BCN_HQ_THREADS` | `1` | Explicitly selects one background ASTC encoder thread. This is now also the Android default; non-Android builds retain the upstream default of 2. |
 
 The HQ worker already runs at low scheduler priority and yields between strips
-when foreground BCn work is active. Reducing its worker count is therefore a
-conservative experiment, not a proven throughput improvement.
+when foreground BCn work is active. The Android default of one worker further
+limits background CPU contention; applications can override it with
+`WRAPPER_BCN_HQ_THREADS`. This is a conservative scheduling choice, not a proven
+FPS or throughput improvement.
 
 ## Keep automatic detection enabled
 
