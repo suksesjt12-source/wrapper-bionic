@@ -16,14 +16,14 @@ that loads `libvulkan_wrapper.so`; merely shipping the file does not activate it
 | Variable | Value | Source behavior |
 |---|---:|---|
 | `WRAPPER_BCN_FORCE_CPU` | `0` | Keeps the GPU BCn path enabled. This is already the wrapper default; forcing CPU is not recommended for this profile. |
-| `WRAPPER_BCN_HQ` | `1` | Keeps the asynchronous high-quality ASTC background stage enabled; this is its default. |
+| `WRAPPER_BCN_HQ` | `0` | Skips optional asynchronous HQ ASTC refinement on Android; the immediate GPU BCn upload path remains enabled. Set to `1` only for a texture-quality comparison. |
 | `WRAPPER_BCN_HQ_THREADS` | `1` | Explicitly selects one background ASTC encoder thread. This is now also the Android default; non-Android builds retain the upstream default of 2. |
 
-The HQ worker already runs at low scheduler priority and yields between strips
-when foreground BCn work is active. The Android default of one worker further
-limits background CPU contention; applications can override it with
-`WRAPPER_BCN_HQ_THREADS`. This is a conservative scheduling choice, not a proven
-FPS or throughput improvement.
+When HQ refinement is explicitly enabled, its worker runs at low scheduler
+priority and yields between strips while foreground BCn work is active. Android
+uses one worker by default. Leaving HQ refinement off avoids that optional
+background ASTC encoding work; the immediate GPU upload path remains unchanged.
+This is a workload reduction, not a guaranteed FPS or throughput improvement.
 
 ## Keep automatic detection enabled
 
