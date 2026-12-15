@@ -109,7 +109,13 @@ hq_enabled(void)
    static int on = -1;
    if (on == -1) {
       const char *e = getenv("WRAPPER_BCN_HQ");
+#ifdef __ANDROID__
+      /* Android defaults to the fast GPU upload result without a second,
+       * background ASTC refinement pass. Opt in explicitly when desired. */
+      on = e ? !!atoi(e) : 0;
+#else
       on = !(e && !atoi(e));
+#endif
    }
    return on;
 }
