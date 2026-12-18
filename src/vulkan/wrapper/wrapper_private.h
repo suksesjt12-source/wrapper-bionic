@@ -240,6 +240,10 @@ struct wrapper_buffer {
    VkExternalMemoryHandleTypeFlags handle_types;
 };
 
+/* Shared compile budget for application and internal wrapper pipelines. */
+void wrapper_pipeline_compile_acquire(void);
+void wrapper_pipeline_compile_release(void);
+
 struct wrapper_buffer *
 get_wrapper_buffer_from_handle_locked(struct wrapper_device *device, VkBuffer buffer);
 
