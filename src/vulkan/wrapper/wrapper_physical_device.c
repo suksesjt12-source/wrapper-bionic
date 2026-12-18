@@ -159,19 +159,49 @@ wrapper_setup_device_extensions(struct wrapper_physical_device *pdevice) {
 
 static void
 wrapper_apply_device_extension_blacklist(struct wrapper_physical_device *physical_device) {
-   char *blacklist = getenv("WRAPPER_EXTENSION_BLACKLIST");
-   if (!blacklist)
+   const char *value = getenv("WRAPPER_EXTENSION_BLACKLIST");
+   if (!value || !value[0])
       return;
-   char *extension = strtok(blacklist, ",");
-   while (extension != NULL) {
-      for (int i = 0; i < VK_DEVICE_EXTENSION_COUNT; i++) {
-         if (strstr(extension, vk_device_extensions[i].extensionName)) {
-            WRAPPER_LOG(info, "Blacklisting extension %s", extension);
-            physical_device->vk.supported_extensions.extensions[i] = false;
-         }
-      }
-      extension = strtok(NULL, ",");
+
+   /* getenv() storage is owned by the process environment. Never tokenize it
+    * in place: copy the value first, then compare complete Vulkan names. */
+   char *blacklist = strdup(value);
+   if (!blacklist) {
+      WRAPPER_LOG(error, "Unable to allocate Vulkan extension blacklist");
+      return;
    }
+
+   char *saveptr = NULL;
+   for (char *token = strtok_r(blacklist, ",", &saveptr);
+        token != NULL;
+        token = strtok_r(NULL, ",", &saveptr)) {
+      while (*token == ' ' || *token == '\t')
+         token++;
+      size_t length = strlen(token);
+      while (length > 0 &&
+             (token[length - 1] == ' ' || token[length - 1] == '\t'))
+         token[--length] = '\0';
+      if (length == 0)
+         continue;
+
+      bool matched = false;
+      for (int i = 0; i < VK_DEVICE_EXTENSION_COUNT; i++) {
+         if (strcmp(token, vk_device_extensions[i].extensionName) != 0)
+            continue;
+
+         physical_device->vk.supported_extensions.extensions[i] = false;
+         WRAPPER_LOG(info, "Blacklisting Vulkan device extension %s", token);
+         matched = true;
+         break;
+      }
+
+      if (!matched)
+         WRAPPER_LOG(warn,
+                     "Ignoring unknown or wrapper-unmanaged Vulkan extension blacklist entry: %s",
+                     token);
+   }
+
+   free(blacklist);
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
