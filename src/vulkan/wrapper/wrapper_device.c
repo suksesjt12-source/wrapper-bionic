@@ -4858,7 +4858,7 @@ wrapper_pipe_gate_init_locked(void)
    WRAPPER_LOG(info, "Pipeline compile gate: max_threads=%d (ncpu=%ld)", cap, ncpu);
 }
 
-static void
+void
 wrapper_pipeline_compile_acquire(void)
 {
    pthread_mutex_lock(&wrapper_pipe_gate.lock);
@@ -4893,7 +4893,7 @@ wrapper_pipeline_compile_acquire(void)
    pthread_mutex_unlock(&wrapper_pipe_gate.lock);
 }
 
-static void
+void
 wrapper_pipeline_compile_release(void)
 {
    pthread_mutex_lock(&wrapper_pipe_gate.lock);
