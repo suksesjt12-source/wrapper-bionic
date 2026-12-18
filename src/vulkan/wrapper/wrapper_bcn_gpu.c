@@ -458,8 +458,13 @@ bcn_create_pipeline_specs(struct wrapper_device *device, const uint32_t *code, s
       },
       .layout = device->bcn_tool_layout,
    };
+   /* Include the wrapper's internal BCn/ASTC pipelines in the same memory-aware
+    * compilation budget as application pipelines. The worker can build several
+    * formats at startup, so bypassing the gate would defeat the global limit. */
+   wrapper_pipeline_compile_acquire();
    r = device->dispatch_table.CreateComputePipelines(device->dispatch_handle, cache, 1, &cpci,
                                                      NULL, pipeline);
+   wrapper_pipeline_compile_release();
    if (r != VK_SUCCESS)
       *pipeline = VK_NULL_HANDLE;
    return r;

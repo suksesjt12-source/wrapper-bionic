@@ -159,19 +159,49 @@ wrapper_setup_device_extensions(struct wrapper_physical_device *pdevice) {
 
 static void
 wrapper_apply_device_extension_blacklist(struct wrapper_physical_device *physical_device) {
-   char *blacklist = getenv("WRAPPER_EXTENSION_BLACKLIST");
-   if (!blacklist)
+   const char *value = getenv("WRAPPER_EXTENSION_BLACKLIST");
+   if (!value || !value[0])
       return;
-   char *extension = strtok(blacklist, ",");
-   while (extension != NULL) {
-      for (int i = 0; i < VK_DEVICE_EXTENSION_COUNT; i++) {
-         if (strstr(extension, vk_device_extensions[i].extensionName)) {
-            WRAPPER_LOG(info, "Blacklisting extension %s", extension);
-            physical_device->vk.supported_extensions.extensions[i] = false;
-         }
-      }
-      extension = strtok(NULL, ",");
+
+   /* getenv() storage is owned by the process environment. Never tokenize it
+    * in place: copy the value first, then compare complete Vulkan names. */
+   char *blacklist = strdup(value);
+   if (!blacklist) {
+      WRAPPER_LOG(error, "Unable to allocate Vulkan extension blacklist");
+      return;
    }
+
+   char *saveptr = NULL;
+   for (char *token = strtok_r(blacklist, ",", &saveptr);
+        token != NULL;
+        token = strtok_r(NULL, ",", &saveptr)) {
+      while (*token == ' ' || *token == '\t')
+         token++;
+      size_t length = strlen(token);
+      while (length > 0 &&
+             (token[length - 1] == ' ' || token[length - 1] == '\t'))
+         token[--length] = '\0';
+      if (length == 0)
+         continue;
+
+      bool matched = false;
+      for (int i = 0; i < VK_DEVICE_EXTENSION_COUNT; i++) {
+         if (strcmp(token, vk_device_extensions[i].extensionName) != 0)
+            continue;
+
+         physical_device->vk.supported_extensions.extensions[i] = false;
+         WRAPPER_LOG(info, "Blacklisting Vulkan device extension %s", token);
+         matched = true;
+         break;
+      }
+
+      if (!matched)
+         WRAPPER_LOG(warn,
+                     "Ignoring unknown or wrapper-unmanaged Vulkan extension blacklist entry: %s",
+                     token);
+   }
+
+   free(blacklist);
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL
@@ -565,6 +595,20 @@ VkResult enumerate_physical_device(struct vk_instance *_instance)
          pdevice->vk.supported_extensions.EXT_rasterization_order_attachment_access = true;
       }
 
+      /* Mesa 26 Zink hard-requires VK_EXT_robustness2::nullDescriptor (failing
+       * screen creation without it). Older Mali drivers (e.g. Mali-G68 Vk 1.3.219)
+       * lack VK_EXT_robustness2 altogether, while Samsung Xclipse 940 exposes the
+       * extension with nullDescriptor = VK_FALSE. Advertise it for mesa zink
+       * whenever the base driver lacks nullDescriptor; wrapper_device emulates
+       * null descriptors with canonical zero resources and masks unsupported bits
+       * before forwarding CreateDevice to the base driver. */
+      if (!strcmp(engine_name, "mesa zink") &&
+          !pdevice->base_supported_features.nullDescriptor) {
+         WRAPPER_LOG(info, "Emulating VK_EXT_robustness2::nullDescriptor for mesa zink");
+         pdevice->vk.supported_extensions.EXT_robustness2 = true;
+         supported_features->nullDescriptor = true;
+      }
+
       /* Samsung Xclipse: vkd3d 3.x needs VK_EXT_dynamic_rendering_unused_attachments
        * for correct rendering (draws with unused/mismatched render targets get
        * dropped -> objects vanish, e.g. the player character), but Xclipse doesn't
@@ -585,14 +629,15 @@ VkResult enumerate_physical_device(struct vk_instance *_instance)
           debug_get_bool_option("WRAPPER_GRAPHICS_QUEUE_FAMILY_ONLY", true))
          wrapper_hide_compute_queue_families(pdevice);
 
-      /* DXVK > 2.4.1 requires VK_KHR_maintenance5. Some drivers (e.g. Xclipse)
-       * don't expose it. Emulate it for any D3D client whose base driver lacks
-       * it (NOT Samsung-gated -- the base-lacks guard limits it to drivers that
-       * actually need it). Feature faked in Features2, struct unlinked from the
-       * real CreateDevice, entrypoints implemented in wrapper_device.c. */
+      /* DXVK > 2.4.1 and Mesa 26 Zink require VK_KHR_maintenance5. Drivers below
+       * Vulkan 1.4 (e.g. Xclipse 940 Vk 1.3.279, Mali-G68 Vk 1.3.219, Mali-G610
+       * Vk 1.1.177) don't expose it. Emulate it for D3D and mesa zink whenever
+       * the base driver lacks it. Feature faked in Features2, struct unlinked
+       * from the real CreateDevice, entrypoints implemented in wrapper_device.c. */
       {
          bool is_d3d = strstr(engine_name, "DXVK") || strstr(engine_name, "vkd3d");
-         if (is_d3d && !pdevice->base_supported_extensions.KHR_maintenance5) {
+         bool is_zink = !strcmp(engine_name, "mesa zink");
+         if ((is_d3d || is_zink) && !pdevice->base_supported_extensions.KHR_maintenance5) {
             WRAPPER_LOG(info, "Faking VK_KHR_maintenance5 (base driver lacks it)");
             pdevice->vk.supported_extensions.KHR_maintenance5 = true;
             supported_features->maintenance5 = true;
@@ -768,15 +813,19 @@ wrapper_GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice,
          if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT) {
             VkPhysicalDeviceRobustness2FeaturesEXT *r2 =
                (VkPhysicalDeviceRobustness2FeaturesEXT *)s;
-            r2->robustBufferAccess2 = VK_TRUE;
-            r2->nullDescriptor = VK_TRUE;
+            if (pdevice->vk.supported_features.robustBufferAccess2)
+               r2->robustBufferAccess2 = VK_TRUE;
+            if (pdevice->vk.supported_features.nullDescriptor)
+               r2->nullDescriptor = VK_TRUE;
             if (pdevice->is_vkd3d)
                r2->robustImageAccess2 = VK_TRUE;
          }
-         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT) {
+         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT &&
+             pdevice->vk.supported_extensions.EXT_extended_dynamic_state) {
             ((VkPhysicalDeviceExtendedDynamicStateFeaturesEXT *)s)->extendedDynamicState = VK_TRUE;
          }
-         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT) {
+         if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_2_FEATURES_EXT &&
+             pdevice->vk.supported_extensions.EXT_extended_dynamic_state2) {
             ((VkPhysicalDeviceExtendedDynamicState2FeaturesEXT *)s)->extendedDynamicState2 = VK_TRUE;
          }
          if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT) {
@@ -798,6 +847,11 @@ wrapper_GetPhysicalDeviceFeatures2(VkPhysicalDevice physicalDevice,
    }
 
    vk_foreach_struct(s, pFeatures->pNext) {
+      if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT &&
+          pdevice->vk.supported_extensions.EXT_robustness2 &&
+          !pdevice->base_supported_features.nullDescriptor &&
+          pdevice->vk.supported_features.nullDescriptor)
+         ((VkPhysicalDeviceRobustness2FeaturesEXT *)s)->nullDescriptor = VK_TRUE;
       if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES &&
           !pdevice->base_supported_extensions.KHR_maintenance5 &&
           pdevice->vk.supported_extensions.KHR_maintenance5)
